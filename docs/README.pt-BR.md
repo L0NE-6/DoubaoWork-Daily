@@ -30,6 +30,23 @@
 - Suporta várias contas, modo somente consulta, seleção de uma conta e notificações PushPlus, Bark e WeCom.
 
 > A máquina de estados segue `doubaowork/checkin`, `checkin_state` e `rewards` do Agent2Providers `v3.4.2`. Este projeto é uma implementação clean-room do mesmo protocolo Cookie + campaign + reward. Comece com `--query`.
+## 🖥️ Modo de check-in por navegador (v1.4.0)
+
+O endpoint landing/checkin exige `biz_params` gerado pelo SDK da página oficial — HTTP puro não consegue reproduzir. Um navegador real consegue: o JS da própria página gera a assinatura.
+
+```bash
+pip install playwright && python -m playwright install chromium
+python doubaowork_daily.py --browser
+```
+
+Fluxo: injeta Cookie → abre `https://www.doubao.com/pc/agent-explore` → checa idempotência → clica em "立即签到" → screenshot em `screenshots/`.
+
+Códigos: `claimed` / `already` / `clicked` / `unknown` / `client_only` / `network`.
+
+O UA padrão agora traz `SamanthaDoubao/2.33.3` (a página verifica `/SamanthaDoubao/` no UA).
+`AgwCommonParam` (JSON puro extraído do web bundle) pode ser enviado com `DOUBAOWORK_SEND_AGW_PARAM=1`;
+`biz_params` ainda vem do SDK do cliente e não foi confirmado.
+
 
 ## 🚀 Configuração mínima
 

@@ -30,6 +30,25 @@
 - 다중 계정, `--query`, `--only`, PushPlus, Bark, WeCom 알림을 지원합니다.
 
 > 체크인 상태 머신은 Agent2Providers `v3.4.2`의 `doubaowork/checkin`, `checkin_state`, `rewards` 의미 체계를 따릅니다. 이 프로젝트는 동일한 Cookie + campaign + reward 프로토콜을 clean-room 방식으로 구현했습니다. 처음에는 `--query`부터 실행하세요.
+## 🖥️ 브라우저 체크인 모드 (v1.4.0)
+
+landing/checkin 은 공식 페이지 SDK 가 만드는 `biz_params` 를 요구해 순수 HTTP 로는 재현할 수 없습니다.
+실제 브라우저라면 페이지 자체 JS 가 서명을 생성합니다.
+
+```bash
+pip install playwright && python -m playwright install chromium
+python doubaowork_daily.py --browser
+```
+
+흐름: Cookie 주입 → `https://www.doubao.com/pc/agent-explore` 열기 → 멱등 검사 →
+「立即签到」 클릭 → `screenshots/` 에 스크린샷.
+
+결과 코드: `claimed` / `already` / `clicked` / `unknown` / `client_only` / `network`.
+
+기본 UA 에 `SamanthaDoubao/2.33.3` 추가 (활동 페이지가 `/SamanthaDoubao/` 검사).
+`AgwCommonParam`(web bundle 에서 복원한 평문 JSON)은 `DOUBAOWORK_SEND_AGW_PARAM=1` 로 전송.
+`biz_params` 는 클라이언트 SDK 에서 오며 아직 미확인.
+
 
 ## 🚀 최단 설정
 

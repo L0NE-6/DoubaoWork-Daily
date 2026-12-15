@@ -6,7 +6,7 @@
 
 **豆包工作每日签到单文件脚本：发现活动、定位唯一 daily_checkin、领取奖励，并通过活动详情回读确认 checked_in_today。**
 
-> 当前版本：**v1.3.4**（2026-11-14） · 核心能力：query/claim 双模式、活动组识别、固定锁、pending 台账、脱敏诊断
+> 当前版本：**v1.4.0**（2026-12-14） · 新增浏览器签到模式（`--browser`）与 `AgwCommonParam` 构造 · query/claim 双模式、活动组识别、固定锁、pending 台账、脱敏诊断
 
 [简体中文](README.md) · [English](docs/README.en.md) · [繁體中文](docs/README.zh-Hant.md) · [日本語](docs/README.ja.md) · [한국어](docs/README.ko.md) · [Português (BR)](docs/README.pt-BR.md)
 
@@ -332,7 +332,7 @@ DoubaoWork-Daily/
 <a id="release"></a>
 ## 📦 版本与发布
 
-- 当前版本：`v1.3.4`，补充 Actions 出口诊断与可信出口边界。
+- 当前版本：`v1.4.0`，新增 `--browser` 浏览器签到模式与 `AgwCommonParam` 构造（issue #3）。
 - 历史版本保留在 [Releases](https://github.com/L0NE-6/DoubaoWork-Daily/releases)。
 - 变更记录见 [CHANGELOG.md](CHANGELOG.md)。
 

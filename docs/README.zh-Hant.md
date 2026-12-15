@@ -30,6 +30,25 @@
 - 支援多帳號、`--query`、`--only` 與 PushPlus、Bark、企業微信通知。
 
 > 簽到狀態機對齊 Agent2Providers `v3.4.2` 的 `doubaowork/checkin`、`checkin_state` 與 `rewards`。本腳本依相同 Cookie + campaign + reward 協議進行 clean-room 實作，首次使用建議先執行 `--query`。
+## 🖥️ 瀏覽器簽到模式（v1.4.0）
+
+landing/checkin 需要官方活動頁 SDK 生成的 `biz_params`，純 HTTP 無法重現；
+真實瀏覽器可以 —— 頁面自己的 JS 會產生簽名。
+
+```bash
+pip install playwright && python -m playwright install chromium
+python doubaowork_daily.py --browser
+```
+
+流程：注入 Cookie → 開啟 `https://www.doubao.com/pc/agent-explore` → 冪等判斷 →
+點「立即簽到」→ 截圖存 `screenshots/`。
+
+結果碼：`claimed` / `already` / `clicked` / `unknown` / `client_only` / `network`。
+
+預設 UA 已加 `SamanthaDoubao/2.33.3`（活動頁以 `/SamanthaDoubao/` 檢測）。
+`AgwCommonParam`（由 web bundle 還原的明文 JSON）可用 `DOUBAOWORK_SEND_AGW_PARAM=1` 送出；
+`biz_params` 仍來自客戶端 SDK，尚未確認。
+
 
 ## 🚀 最短可行設定
 
