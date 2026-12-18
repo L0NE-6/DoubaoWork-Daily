@@ -130,6 +130,17 @@ python doubaowork_daily.py --browser --browser-headful   # 看着它点（调试
 结果码：`claimed`（点了且页面显示已签到）/ `already`（本来已签）/ `clicked`（点了待确认）/
 `unknown`（找不到按钮，通常未登录或改版）。按钮文案变了就补进 `BROWSER_CLICK_TEXTS`。
 
+## 🎯 探索任务中心
+
+除每日签到外，脚本会继续处理 `pc_incentive_task_mvp_v3` 活动组里的其它任务：
+
+1. `select_work_fields` 任务：`POST /alice/ug/event/report` 上报所选工作领域（`work_field_ids`）
+2. 已完成（`task_status=2`）/ 直接领奖（`reward_mode=2`）/ 积分里程碑 / 新人礼包：
+   `POST /alice/ug/campaign/item/reward/claim/`（按任务类型提交 `task_id` 或 `campaign_group_code + campaign_item_code`）
+3. 领奖后回读详情确认 `task_status=3`
+4. `schema_jump` 等需要客户端跳转的任务与邀请类任务跳过；`--no-tasks` 可关闭任务中心，`--query` 会打印任务清单（只读）
+
+
 ## 🔑 凭据与环境变量
 
 ### 账号

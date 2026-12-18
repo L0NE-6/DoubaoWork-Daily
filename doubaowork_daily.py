@@ -80,8 +80,11 @@ RUNTIME_VERSION = "3.42.2"
 V3_GROUP = "pc_incentive_task_mvp_v3"
 LEGACY_CLAIM_PATH = "/alice/ug/campaign/item/reward/claim/"
 CLAIM_PATH = "/alice/ug/campaign/landing/checkin"
+ITEM_REWARD_CLAIM_PATH = "/alice/ug/campaign/item/reward/claim/"
+EVENT_REPORT_PATH = "/alice/ug/event/report"
 CLAIM_ENDPOINT_ITEM_REWARD = "item_reward"
 CLAIM_ENDPOINT_LANDING_CHECKIN = "landing_checkin"
+DAILY_WORK_TASK_CODE = "pc_task_complete_work_task_daily"
 
 # ── AgwCommonParam（字节 AGW 通用参数）──
 # 从豆包 web bundle（chat.bedcd61c0d.js）逆向：它就是一个**明文 JSON**，
@@ -968,6 +971,88 @@ class DoubaoClient:
         return payload
 
 
+def _task_reward_mode(row: Dict[str, Any]) -> Optional[int]:
+    """reward_mode: 2 / "directclaim" = 直接领奖，其它 = 完成后领奖。"""
+    raw = row.get("reward_mode")
+    if isinstance(raw, str) and raw.strip().lower() == "directclaim":
+        return 2
+    parsed = exact_integer(raw)
+    return parsed
+
+
+def _normalize_task_row(
+    row: Dict[str, Any], item: str, row_group: str, kind: str
+) -> Dict[str, Any]:
+    daily_info = row.get("daily_checkin")
+    daily = isinstance(daily_info, dict) and isinstance(daily_info.get("checked_in_today"), bool)
+    checked = bool(isinstance(daily_info, dict) and daily_info.get("checked_in_today") is True)
+    state = integer(row.get("task_status")) or 0
+    task_id = first_text(row, ("task_id",))
+    task_kind = first_text(row, ("task_kind",))
+    campaign_type = first_text(row, ("campaign_type",))
+    reward_mode = _task_reward_mode(row)
+    milestone = kind == "milestones" or task_kind == "points_milestone"
+    direct = reward_mode == 2 or milestone
+    task_data = row.get("campaign_task_data")
+    task_data = task_data if isinstance(task_data, dict) else {}
+    selection = task_data.get("work_field_selection")
+    selection = selection if isinstance(selection, dict) else None
+
+    body: Optional[Dict[str, Any]] = None
+    if state != 3 and not daily:
+        if item == DAILY_WORK_TASK_CODE and state == 2 and task_id:
+            body = {
+                "task_id": task_id,
+                "campaign_group_code": row_group,
+                "campaign_item_code": item,
+            }
+        elif state == 2 or (direct and state in (1, 4)):
+            if direct:
+                body = {
+                    "task_id": "",
+                    "campaign_group_code": row_group,
+                    "campaign_item_code": item,
+                }
+            elif task_id:
+                body = {"task_id": task_id}
+    elif daily and direct and state in (1, 2, 4):
+        body = {
+            "task_id": "",
+            "campaign_group_code": row_group,
+            "campaign_item_code": item,
+        }
+
+    points = None
+    if isinstance(daily_info, dict):
+        reward = daily_info.get("reward")
+        if isinstance(reward, dict):
+            points = number(reward.get("reward_amount"))
+    if points is None:
+        summaries = row.get("reward_summaries")
+        if isinstance(summaries, list) and summaries and isinstance(summaries[0], dict):
+            points = number(summaries[0].get("reward_amount"))
+    return {
+        "key": item,
+        "title": first_text(row, ("title", "name")) or item,
+        "description": first_text(row, ("description", "subtitle")),
+        "group": row_group,
+        "state": state,
+        "daily": daily,
+        "checked": checked,
+        "body": body,
+        "points": points,
+        "streak": integer(daily_info.get("continuous_days"))
+        if isinstance(daily_info, dict)
+        else None,
+        "task_id": task_id,
+        "task_kind": task_kind,
+        "campaign_type": campaign_type,
+        "reward_mode": reward_mode,
+        "milestone": milestone,
+        "work_field_selection": selection,
+    }
+
+
 def _walk_tasks(value: Any, group: str, output: List[Dict[str, Any]], depth: int = 0) -> None:
     if depth > 8 or not isinstance(value, dict):
         return
@@ -983,49 +1068,17 @@ def _walk_tasks(value: Any, group: str, output: List[Dict[str, Any]], depth: int
             if not item:
                 continue
             row_group = first_text(row, ("campaign_group_code",)) or current_group
-            daily_info = row.get("daily_checkin")
-            daily = isinstance(daily_info, dict) and isinstance(
-                daily_info.get("checked_in_today"), bool
-            )
-            checked = bool(
-                isinstance(daily_info, dict) and daily_info.get("checked_in_today") is True
-            )
-            state = integer(row.get("task_status")) or 0
-            direct = integer(row.get("reward_mode")) == 2 or key == "milestones"
-            body = None
-            if state == 2 or (daily and direct and state in (1, 4)):
-                if direct:
-                    body = {
-                        "task_id": "",
-                        "campaign_group_code": row_group,
-                        "campaign_item_code": item,
-                    }
-                else:
-                    task_id = first_text(row, ("task_id",))
-                    if task_id:
-                        body = {"task_id": task_id}
-            points = None
-            if isinstance(daily_info, dict):
-                reward = daily_info.get("reward")
-                if isinstance(reward, dict):
-                    points = number(reward.get("reward_amount"))
-            if points is None:
-                summaries = row.get("reward_summaries")
-                if isinstance(summaries, list) and summaries and isinstance(summaries[0], dict):
-                    points = number(summaries[0].get("reward_amount"))
-            task = {
-                "key": item,
-                "title": first_text(row, ("title", "name")) or item,
-                "group": row_group,
-                "state": state,
-                "daily": daily,
-                "checked": checked,
-                "body": body,
-                "points": points,
-                "streak": integer(daily_info.get("continuous_days"))
-                if isinstance(daily_info, dict)
-                else None,
-            }
+            task = _normalize_task_row(row, item, row_group, key)
+            if not any(
+                old["key"] == task["key"] and old["group"] == task["group"] for old in output
+            ):
+                output.append(task)
+    new_user_reward = value.get("new_user_reward")
+    if isinstance(new_user_reward, dict):
+        item = first_text(new_user_reward, ("campaign_code", "task_code", "code"))
+        if item:
+            row_group = first_text(new_user_reward, ("campaign_group_code",)) or current_group
+            task = _normalize_task_row(new_user_reward, item, row_group, "tasks")
             if not any(
                 old["key"] == task["key"] and old["group"] == task["group"] for old in output
             ):
@@ -1467,6 +1520,244 @@ def _claim_daily_locked(
     )
 
 
+# ── 探索任务中心（campaign v3 detail 里的 tasks / milestones / new_user_reward）──
+def _select_work_field_ids(task: Dict[str, Any]) -> List[str]:
+    selection = task.get("work_field_selection")
+    if not isinstance(selection, dict):
+        return []
+    selected = selection.get("selected_ids")
+    ids: List[str] = []
+    if isinstance(selected, list):
+        for value in selected:
+            text_value = str(value).strip()
+            if text_value and text_value not in ids:
+                ids.append(text_value)
+    if ids:
+        return ids
+    options = selection.get("options")
+    candidates: List[str] = []
+    if isinstance(options, list):
+        for option in options:
+            if not isinstance(option, dict):
+                continue
+            option_id = first_text(option, ("id",))
+            label = first_text(option, ("label",))
+            if option_id and label and option_id not in candidates:
+                candidates.append(option_id)
+    try:
+        minimum = int(selection.get("min_selected") or 1)
+    except (TypeError, ValueError):
+        minimum = 1
+    if selection.get("multi_select") is False:
+        minimum = 1
+    minimum = max(1, min(minimum, len(candidates) or 1))
+    return candidates[:minimum]
+
+
+def _validate_task_claim(payload: Any) -> Tuple[bool, Optional[int], str]:
+    """校验 item/reward/claim 回执；biz_error.code 为 0/4/6 或缺失视为成功。"""
+    if not isinstance(payload, dict):
+        return False, None, "豆包工作任务领奖回执不是 JSON 对象"
+    code = exact_integer(payload.get("code"))
+    if code is not None and code not in (0, 200):
+        return False, code, first_text(payload, ("msg", "message")) or ("业务码 %s" % code)
+    data = payload.get("data")
+    if not isinstance(data, dict):
+        return True, None, ""
+    biz = data.get("biz_error")
+    if isinstance(biz, dict):
+        biz_code = exact_integer(biz.get("code"))
+        if biz_code is not None and biz_code not in (0, 4, 6):
+            return (
+                False,
+                biz_code,
+                first_text(biz, ("message", "msg")) or ("biz_error=%s" % biz_code),
+            )
+    return True, exact_integer(data.get("task_status")), ""
+
+
+def _task_brief(task: Dict[str, Any]) -> Dict[str, Any]:
+    return {
+        "key": task.get("key"),
+        "title": task.get("title"),
+        "state": task.get("state"),
+        "daily": bool(task.get("daily")),
+        "task_kind": task.get("task_kind") or "",
+        "campaign_type": task.get("campaign_type") or "",
+        "points": task.get("points"),
+    }
+
+
+def summarize_campaign_tasks(
+    client: DoubaoClient, group: Optional[str] = None, detail: Optional[Dict[str, Any]] = None
+) -> Dict[str, Any]:
+    """只读汇总活动任务中心（不提交任何写请求）。"""
+    if not group:
+        launch = client.post("/alice/user/launch", {})
+        group = _activity_group(launch)
+    if not group:
+        return {"ok": False, "status": "inactive", "message": "当前没有豆包工作活动", "tasks": []}
+    if detail is None:
+        detail = _campaign_detail(client, group)
+    tasks = collect_tasks(detail, group)
+    fission = detail.get("data", {}).get("fission_campaign") if isinstance(detail.get("data"), dict) else None
+    return {
+        "ok": True,
+        "status": "available",
+        "group": group,
+        "tasks_total": len(tasks),
+        "tasks": [_task_brief(task) for task in tasks],
+        "daily_tasks": sum(1 for task in tasks if task["daily"]),
+        "claimable": sum(
+            1
+            for task in tasks
+            if not task["daily"] and task["state"] == 2 and task.get("body")
+        ),
+        "has_invite": bool(fission),
+    }
+
+
+def run_campaign_tasks(
+    client: DoubaoClient,
+    group: Optional[str] = None,
+    detail: Optional[Dict[str, Any]] = None,
+    *,
+    dry_run: bool = False,
+    max_claims: int = 40,
+) -> Dict[str, Any]:
+    """完成豆包工作探索任务中心：
+
+    1. select_work_fields 任务：POST /alice/ug/event/report 上报所选工作领域；
+    2. 已完成（task_status=2）/直接领奖（reward_mode=2）/里程碑/新人奖励：
+       POST /alice/ug/campaign/item/reward/claim/；
+    3. 回读详情确认 task_status=3（已领奖）。
+    """
+    summary: Dict[str, Any] = {
+        "ok": False,
+        "status": "inactive",
+        "group": group or "",
+        "work_fields_reported": [],
+        "claimed": [],
+        "confirmed": [],
+        "failed": [],
+        "skipped": [],
+        "tasks_total": 0,
+    }
+    if not group:
+        launch = client.post("/alice/user/launch", {})
+        group = _activity_group(launch)
+        summary["group"] = group
+    if not group:
+        summary["message"] = "当前没有豆包工作活动"
+        return summary
+    if detail is None:
+        detail = _campaign_detail(client, group)
+    tasks = collect_tasks(detail, group)
+    summary["tasks_total"] = len(tasks)
+    summary["ok"] = True
+    summary["status"] = "available"
+
+    # 1) 工作领域选择任务：上报 work_field_ids
+    for task in tasks:
+        if task["state"] == 3:
+            continue
+        if task.get("campaign_type") != "select_work_fields" and not task.get("work_field_selection"):
+            continue
+        ids = _select_work_field_ids(task)
+        if not ids:
+            summary["skipped"].append({"key": task["key"], "reason": "没有可选工作领域"})
+            continue
+        if dry_run:
+            summary["skipped"].append(
+                {"key": task["key"], "reason": "dry-run", "work_field_ids": ids}
+            )
+            continue
+        try:
+            payload = client.post(
+                EVENT_REPORT_PATH,
+                {
+                    "campaign_item_code": task["key"],
+                    "scene": "client_action",
+                    "params": {"work_field_ids": json.dumps(ids, ensure_ascii=False)},
+                },
+            )
+        except DoubaoError as error:
+            summary["failed"].append(
+                {"key": task["key"], "action": "event_report", "message": str(error)[:160]}
+            )
+            continue
+        code = exact_integer(payload.get("code")) if isinstance(payload, dict) else None
+        if code not in (0, 200):
+            summary["failed"].append(
+                {
+                    "key": task["key"],
+                    "action": "event_report",
+                    "message": first_text(payload, ("msg", "message")) or "event_report 失败",
+                }
+            )
+            continue
+        summary["work_fields_reported"].append(task["key"])
+
+    # 2) 领奖：先刷新一次详情（工作领域上报后任务状态可能已变为 Completed）
+    if summary["work_fields_reported"]:
+        detail = _campaign_detail(client, group)
+        tasks = collect_tasks(detail, group)
+
+    claimed_keys: List[Tuple[str, str]] = []
+    for task in tasks:
+        if task["daily"]:
+            continue
+        if task["state"] == 3:
+            continue
+        if task.get("task_kind") == "schema_jump":
+            summary["skipped"].append({"key": task["key"], "reason": "需要客户端跳转行为"})
+            continue
+        if task.get("campaign_type") == "select_work_fields" and not task.get("body"):
+            continue
+        body = task.get("body")
+        if not body:
+            if task["state"] == 2 or task.get("reward_mode") == 2 or task.get("milestone"):
+                summary["skipped"].append(
+                    {"key": task["key"], "reason": "缺少可提交的 task_id 或活动编码"}
+                )
+            continue
+        if len(claimed_keys) >= max_claims:
+            summary["skipped"].append({"key": task["key"], "reason": "达到单次领奖上限"})
+            continue
+        if dry_run:
+            summary["skipped"].append({"key": task["key"], "reason": "dry-run", "body": body})
+            continue
+        try:
+            payload = client.post(ITEM_REWARD_CLAIM_PATH, body)
+        except DoubaoError as error:
+            summary["failed"].append(
+                {"key": task["key"], "action": "claim", "message": str(error)[:160]}
+            )
+            continue
+        ok, task_status, message = _validate_task_claim(payload)
+        if not ok:
+            summary["failed"].append(
+                {"key": task["key"], "action": "claim", "message": message[:160]}
+            )
+            continue
+        claimed_keys.append((task["key"], task["group"]))
+        summary["claimed"].append(task["key"])
+
+    # 3) 回读确认已领奖
+    if claimed_keys:
+        after = _campaign_detail(client, group)
+        after_tasks = collect_tasks(after, group)
+        rewarded = {(t["key"], t["group"]) for t in after_tasks if t["state"] == 3}
+        summary["confirmed"] = [key for key, grp in claimed_keys if (key, grp) in rewarded]
+        summary["unconfirmed"] = [key for key, grp in claimed_keys if (key, grp) not in rewarded]
+        if summary["confirmed"]:
+            summary["status"] = "claimed"
+        elif summary["claimed"]:
+            summary["status"] = "confirming"
+    return summary
+
+
+
 def query_daily(client: DoubaoClient) -> Dict[str, Any]:
     launch = client.post("/alice/user/launch", {})
     launch_shape = _launch_shape(launch)
@@ -1746,6 +2037,7 @@ def main() -> int:
         help="用真实浏览器打开活动页点签到（需要 playwright；绕开 SDK 签名问题）",
     )
     parser.add_argument("--browser-headful", action="store_true", help="--browser 时显示浏览器窗口（调试用）")
+    parser.add_argument("--no-tasks", action="store_true", help="只做每日签到，不跑探索任务中心")
     args = parser.parse_args()
     if args.no_notify:
         os.environ["DOUBAOWORK_NO_NOTIFY"] = "1"
@@ -1801,6 +2093,50 @@ def main() -> int:
                 log("   🎁 奖励额度: %s" % result["points"])
             if result.get("streak") is not None:
                 log("   🔥 连签: %s 天" % result["streak"])
+            if not args.no_tasks and status not in ("inactive", "error", "auth"):
+                try:
+                    if args.query:
+                        task_result = summarize_campaign_tasks(client)
+                        result["tasks"] = task_result
+                        if task_result.get("ok"):
+                            log(
+                                "   📋 任务中心: 共 %s 项（每日签到 %s / 可领奖 %s）"
+                                % (
+                                    task_result.get("tasks_total", 0),
+                                    task_result.get("daily_tasks", 0),
+                                    task_result.get("claimable", 0),
+                                )
+                            )
+                            for item in task_result.get("tasks", []):
+                                log(
+                                    "      - [%s] %s%s"
+                                    % (
+                                        item.get("state"),
+                                        item.get("title"),
+                                        "（每日）" if item.get("daily") else "",
+                                    )
+                                )
+                        else:
+                            log("   📋 任务中心: %s" % task_result.get("message", "不可用"))
+                    else:
+                        task_result = run_campaign_tasks(client)
+                        result["tasks"] = task_result
+                        if task_result.get("ok"):
+                            task_msg = "任务中心：上报工作领域 %d 项，领奖 %d 项，确认 %d 项，失败 %d 项" % (
+                                len(task_result.get("work_fields_reported") or []),
+                                len(task_result.get("claimed") or []),
+                                len(task_result.get("confirmed") or []),
+                                len(task_result.get("failed") or []),
+                            )
+                            log("   " + task_msg)
+                            lines.append("%s: %s" % (safe_name, task_msg))
+                        else:
+                            log("   📋 任务中心: %s" % task_result.get("message", "不可用"))
+                except Exception as task_error:
+                    log(
+                        "   ⚠️ 任务中心执行失败: %s"
+                        % redact_sensitive_text(task_error, secrets)[:160]
+                    )
             lines.append(
                 "%s: %s%s"
                 % (
